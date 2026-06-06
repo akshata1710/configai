@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Java
+target/
+*.class
+*.jar
+.gradle/
+build/
+
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.nupkg
+
+# Node / React
+node_modules/
+dist/
+.next/
+coverage/
+
+# Environment
+.env
+.env.local
+.env.*.local
+*.env
+
+# Docker
+.dockerignore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Logs
+*.log
+logs/
+
+# K8s secrets (never commit these)
+infra/k8s/secrets/
+
+# Load test results (large)
+infra/scripts/results/

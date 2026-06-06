@@ -1,0 +1,150 @@
+version: "3.9"
+
+services:
+
+  # ── Infrastructure ─────────────────────────────────────
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: configai
+      POSTGRES_PASSWORD: configai
+      POSTGRES_DB: configai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U configai"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # ── Application Services ───────────────────────────────
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: ../infra/docker/Dockerfile.gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - JWT_SECRET=${JWT_SECRET:-dev_secret_change_in_prod}
+      - CONFIG_SERVICE_URL=http://config-service:8081
+      - METRICS_SERVICE_URL=http://metrics-service:8082
+      - RAG_SERVICE_URL=http://rag-service:8083
+      - MCP_SERVER_URL=http://mcp-server:8084
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  config-service:
+    build:
+      context: ./config-service
+      dockerfile: ../infra/docker/Dockerfile.config
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/configai
+      - SPRING_DATASOURCE_USERNAME=configai
+      - SPRING_DATASOURCE_PASSWORD=configai
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  metrics-service:
+    build:
+      context: ./metrics-service
+      dockerfile: ../infra/docker/Dockerfile.metrics
+    ports:
+      - "8082:8082"
+    environment:
+      - DATABASE_URL=postgresql://configai:configai@postgres:5432/configai
+      - KAFKA_BOOTSTRAP=kafka:9092
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  rag-service:
+    build:
+      context: ./rag-service
+      dockerfile: ../infra/docker/Dockerfile.rag
+    ports:
+      - "8083:8083"
+    environment:
+      - DATABASE_URL=postgresql://configai:configai@postgres:5432/configai
+      - LLM_API_KEY=${LLM_API_KEY}
+      - LLM_MODEL=${LLM_MODEL:-claude-sonnet-4-20250514}
+      - EMBEDDING_MODEL=text-embedding-3-small
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mcp-server:
+    build:
+      context: ./mcp-server
+      dockerfile: ../infra/docker/Dockerfile.mcp
+    ports:
+      - "8084:8084"
+    environment:
+      - CONFIG_SERVICE_URL=http://config-service:8081
+      - METRICS_SERVICE_URL=http://metrics-service:8082
+      - RAG_SERVICE_URL=http://rag-service:8083
+      - LLM_API_KEY=${LLM_API_KEY}
+      - LLM_MODEL=${LLM_MODEL:-claude-sonnet-4-20250514}
+    depends_on:
+      - config-service
+      - metrics-service
+      - rag-service
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  zookeeper_data:

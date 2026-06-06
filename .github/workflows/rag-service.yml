@@ -1,0 +1,72 @@
+name: RAG Service CI
+
+on:
+  push:
+    paths:
+      - "rag-service/**"
+      - ".github/workflows/rag-service.yml"
+  pull_request:
+    paths:
+      - "rag-service/**"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: configai
+          POSTGRES_PASSWORD: configai
+          POSTGRES_DB: configai_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        working-directory: rag-service
+        run: pip install -r requirements.txt
+
+      - name: Run tests with coverage
+        working-directory: rag-service
+        env:
+          DATABASE_URL: postgresql://configai:configai@localhost:5432/configai_test
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          pytest tests/ -v --cov=app --cov-report=term-missing --cov-fail-under=80
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            -f infra/docker/Dockerfile.rag \
+            -t configai/rag-service:${{ github.sha }} \
+            ./rag-service
+
+      - name: Smoke test container
+        run: |
+          docker run -d -p 8083:8083 \
+            -e DATABASE_URL=sqlite:///test.db \
+            -e LLM_API_KEY=test \
+            --name rag-smoke \
+            configai/rag-service:${{ github.sha }}
+          sleep 5
+          curl --fail http://localhost:8083/health
+          docker stop rag-smoke

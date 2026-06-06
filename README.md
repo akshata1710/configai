@@ -170,3 +170,4 @@ Each service has its own GitHub Actions pipeline:
 **Databases:** PostgreSQL + pgvector · Redis · Kafka · TimescaleDB  
 **AI/ML:** LLM API (Claude / OpenAI) · pgvector embeddings · MCP protocol  
 **Infra:** Docker · Kubernetes · HPA · GitHub Actions · k6
+# configai
